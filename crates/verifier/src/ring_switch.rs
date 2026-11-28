@@ -28,7 +28,8 @@ fn ring_psi(value: E, g: &[E]) -> E {
 
 /// `T = sum_i x^i Phi(s_i) = sum_p f_p (sum_i z_p^i Psi(s_i))^(2^(8p))`, with `z_p = x^(2^(64 - 8p))` in K, so each
 /// slice takes `Psi` alone.
-fn ring_target(s: &[E], f: &[E], g: &[E]) -> E {
+#[doc(hidden)]
+pub fn ring_target(s: &[E], f: &[E], g: &[E]) -> E {
     let images: Vec<E> = s.iter().map(|&value| ring_psi(value, g)).collect();
     let mut target = ZERO;
     let mut z = GEN;
@@ -40,7 +41,8 @@ fn ring_target(s: &[E], f: &[E], g: &[E]) -> E {
 }
 
 /// The same map as a Frobenius sum, `Phi(v) = sum_k c_k v^(2^k)` for k < 64: `c_(8p+b) = f_p g_b^(2^(8p))`.
-fn ring_coefficients(f: &[E], g: &[E]) -> Vec<E> {
+#[doc(hidden)]
+pub fn ring_coefficients(f: &[E], g: &[E]) -> Vec<E> {
     let mut coefficients = Vec::with_capacity(K_BITS);
     let mut powers = g.to_vec();
     for &f_p in f {

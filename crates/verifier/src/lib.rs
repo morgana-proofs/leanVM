@@ -16,10 +16,14 @@ mod hash;
 pub mod keccak;
 pub mod layout;
 mod merkle;
-mod multilinear;
-mod ring_switch;
-mod transcript;
-mod whir;
+#[doc(hidden)]
+pub mod multilinear;
+#[doc(hidden)]
+pub mod ring_switch;
+#[doc(hidden)]
+pub mod transcript;
+#[doc(hidden)]
+pub mod whir;
 mod wire;
 
 pub use bytecode::Bytecode;
@@ -38,6 +42,8 @@ pub use whir::{
 pub use wire::{MAX_HEIGHT, MAX_LEAF_WORDS, MAX_PHASES, MAX_QUERIES};
 
 // What the provers and the aggregation's guest constants and witness read of the protocol.
+#[doc(hidden)]
+pub use bus::verify_gkr_grand_products as __verify_gkr_grand_products;
 pub use bus::{N_TREES as N_BUS_TREES, bus_grinding_bits};
 pub use hash::Digest;
 pub use multilinear::stack_offsets;
@@ -141,14 +147,15 @@ fn require(condition: bool, error: VerifierError) -> Result<(), VerifierError> {
 pub const MAX_STACKED_CLAIMS: usize = 512;
 
 /// The weight a claim puts on the stack, and the value it claims for it.
-type StackClaim<'a> = (Box<dyn Fn(&[E]) -> E + 'a>, E);
+pub type StackClaim<'a> = (Box<dyn Fn(&[E]) -> E + 'a>, E);
 
 /// Discharge every claim on the committed stack in one opening: the same powers of one challenge
 /// batch the values into the target, and the weights into the basis WHIR evaluates at its terminal point.
 ///
 /// The challenge is drawn right after the ring switch's map challenges, one verifier message under their one grind
 /// (`BATCH_GRINDING_BITS`), so it takes no grind of its own.
-fn verify_stacked_opening(
+#[doc(hidden)]
+pub fn verify_stacked_opening(
     transcript: &mut Transcript,
     root: Digest,
     stack_log: usize,
@@ -168,7 +175,8 @@ fn verify_stacked_opening(
 
 /// An OOD sample, read right after its commitment: a grind of `bits`, a point `z` of the committed variables, then the
 /// committed multilinear at `z`. Level 0's claim follows every other stacked claim.
-fn read_ood(transcript: &mut Transcript, vars: usize, bits: u32) -> Result<StackClaim<'static>, VerifierError> {
+#[doc(hidden)]
+pub fn read_ood(transcript: &mut Transcript, vars: usize, bits: u32) -> Result<StackClaim<'static>, VerifierError> {
     transcript.grind_check(bits)?;
     let z = transcript.samples(vars);
     let value = transcript.next_scalar()?;

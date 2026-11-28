@@ -48,6 +48,17 @@ pub(crate) fn prove_products(
     ps: &mut ProverState,
 ) -> (Vec<F128>, [F128; N_BUS_TREES]) {
     let mu = crate::log2_ceil_usize(leaves[0].len());
+    __prove_products(mu, leaves, ones, ps)
+}
+
+/// The same reduction with an explicit identity-padded logical depth.
+#[doc(hidden)]
+pub fn __prove_products(
+    mu: usize,
+    leaves: [Vec<F128>; N_BUS_TREES],
+    ones: [Vec<Range<usize>>; N_BUS_TREES],
+    ps: &mut ProverState,
+) -> (Vec<F128>, [F128; N_BUS_TREES]) {
     assert!(
         leaves.iter().all(|tree| !tree.is_empty() && tree.len() <= 1 << mu),
         "batched trees must be nonempty prefixes of the first tree's logical tree"

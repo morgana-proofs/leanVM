@@ -30,7 +30,11 @@ const _: () = assert!(KECCAK_MIN_STEPS_LOG >= 2);
 /// then each layer from the root down: a grind and the combiner, the sumcheck rounds (each its coefficients, its grind
 /// and its challenge), every tree's children, a grind and `y`. Returns the count root, the point zeta and the trees'
 /// leaf values there.
-fn verify_gkr_grand_products(depth: usize, transcript: &mut Transcript) -> Result<(E, Vec<E>, Vec<E>), VerifierError> {
+#[doc(hidden)]
+pub fn verify_gkr_grand_products(
+    depth: usize,
+    transcript: &mut Transcript,
+) -> Result<(E, Vec<E>, Vec<E>), VerifierError> {
     let (shared, count) = (transcript.next_scalar()?, transcript.next_scalar()?);
     let mut values = vec![shared, shared, count];
     let mut point: Vec<E> = Vec::new();
