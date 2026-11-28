@@ -232,7 +232,8 @@ fn open(
 
 /// What the reduction leaves: the committed segment outputs as words at one point of q_keccak, if any segment's
 /// output is committed, and the column's 64 slices at another.
-pub(crate) struct KeccakOpenings {
+#[doc(hidden)]
+pub struct KeccakOpenings {
     pub outputs: Option<(Vec<E>, E)>,
     pub inputs: (Vec<E>, Vec<E>),
 }
@@ -240,7 +241,8 @@ pub(crate) struct KeccakOpenings {
 /// The reduction: a random claim on every segment's output at `instance`, `depth` layers down to the committed inputs.
 /// The last segment's output is the permutation's, claimed by `output`, its lanes as words at `instance`; the others
 /// are committed.
-pub(crate) fn verify_keccak(
+#[doc(hidden)]
+pub fn verify_keccak(
     transcript: &mut Transcript,
     shape: KeccakShape,
     instance: &[E],

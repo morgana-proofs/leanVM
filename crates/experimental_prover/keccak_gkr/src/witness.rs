@@ -204,7 +204,7 @@ pub fn transpose64_portable(a: &mut [u64; 64]) {
 
 type Word = [u64; BLOCK_WORDS];
 
-fn xor(a: Word, b: Word) -> Word {
+pub(crate) fn xor(a: Word, b: Word) -> Word {
     std::array::from_fn(|i| a[i] ^ b[i])
 }
 

@@ -833,6 +833,12 @@ pub fn y_grind(step: usize, last: bool) -> u32 {
 /// then its grind and challenge), the trees' children, then a grind and `y`.
 pub(crate) fn prove_products(leaves: [Leaves; N_BUS_TREES], ps: &mut ProverState) -> Products {
     let mu = crate::log2_ceil_usize(leaves[0].values.len());
+    __prove_products(mu, leaves, ps)
+}
+
+/// The same reduction with an explicit identity-padded logical depth.
+#[doc(hidden)]
+pub fn __prove_products(mu: usize, leaves: [Leaves; N_BUS_TREES], ps: &mut ProverState) -> Products {
     assert!(
         leaves
             .iter()

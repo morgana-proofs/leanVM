@@ -136,6 +136,21 @@ mod tests;
 pub use open::{Opening, Openings, WordOpening};
 pub use witness::{Shape, Witness};
 
+/// Existing kernels used by generic Boolean layers outside this crate.
+#[doc(hidden)]
+pub mod __generic {
+    pub use crate::basis::{PolyEval, add_mul, carry};
+    pub use crate::power::{Element, PowerField, get, set};
+    pub use crate::protocol::{dot, mu_at};
+    pub fn transpose64(words: &mut [u64; 64]) {
+        crate::witness::transpose64(words);
+    }
+
+    pub fn xor8(a: [u64; 8], b: [u64; 8]) -> [u64; 8] {
+        crate::witness::xor(a, b)
+    }
+}
+
 /// A claim on the permutation's output, from outside the reduction: `lanes[l]` is lane `l` of
 /// the output state, as words over the instances, evaluated at `instance` (an instance index's
 /// low four variables first). Both must be bound to the transcript before [`Witness::prove`]
