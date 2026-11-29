@@ -369,6 +369,55 @@ pub struct SkipBlock {
 }
 
 impl SkipBlock {
+    /// Native-group experiment: same residue arithmetic, without position weights.
+    #[doc(hidden)]
+    pub fn __native() -> Box<Self> {
+        Box::new(Self {
+            acc: [[splat(0); SLOTS]; RESIDUES],
+            sums: [[0; WORDS]; SLOTS],
+            values: [[splat(0); GROUP]; FACTORS],
+            weights: Vec::new(),
+        })
+    }
+
+    #[doc(hidden)]
+    pub fn __native_clear(&mut self) {
+        self.acc = [[splat(0); SLOTS]; RESIDUES];
+    }
+
+    /// Eight arbitrary groups, each with two native operands and one weight.
+    #[doc(hidden)]
+    pub fn __native_add(&mut self, a: &[[u64; 4]; 8], b: &[[u64; 4]; 8], weights: &[[u64; 2]; 8]) {
+        let bytes = [transpose_bytes(*a), transpose_bytes(*b)];
+        let bytes_w = transpose_bytes(weights.map(|w| [w[0], w[1], 0, 0]));
+        let mut w = [splat(0); RESIDUES];
+        for (&byte, maps) in bytes_w.iter().zip(&WEIGHT) {
+            add_mapped(&mut w, byte, maps);
+        }
+        let Self { acc, values, .. } = self;
+        for m in 0..RESIDUES {
+            let maps = [0, 1].map(|h| load(&EVAL[h][m]));
+            for q in 0..GROUP {
+                for side in 0..2 {
+                    let [low, high] = [0, 1].map(|h| map(splat(bytes[side][2 * q + h]), maps[h]));
+                    let e = xor(low, high);
+                    values[side][q] = if side == 0 { mul(e, w[m]) } else { e };
+                }
+            }
+            let pair: &[[V; GROUP]; 2] = values[..2].try_into().unwrap();
+            extend8(pair, |i, [a, b]| {
+                let acc = &mut acc[m][slot(0, i)];
+                *acc = xor(*acc, mul(a, b));
+            });
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn __native_finish(&mut self) -> [[u64; 3]; crate::kernels::MIXED] {
+        self.reconstruct();
+        std::array::from_fn(|i| self.get(slot(0, i)))
+    }
+
     /// For blocks summed at the position weights `weights`, as polynomials.
     pub fn new(weights: &[[u64; 2]]) -> Box<Self> {
         let mut residues = vec![[splat(0); RESIDUES]; BITS / 8];

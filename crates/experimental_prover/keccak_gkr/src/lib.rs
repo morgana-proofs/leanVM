@@ -141,13 +141,17 @@ pub use witness::{Shape, Witness};
 /// Existing kernels used by generic Boolean layers outside this crate.
 #[doc(hidden)]
 pub mod __generic {
-    pub use crate::basis::{PolyEval, add_mul, carry};
+    pub use crate::basis::{PolyEval, PowerBasis, add_mul, carry};
     pub use crate::power::{Element, PowerField, get, set};
     pub use crate::protocol::{dot, mu_at};
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "gfni"))]
+    pub use crate::skip_gfni::SkipBlock as NativeSkip;
+    #[inline(always)]
     pub fn transpose64(words: &mut [u64; 64]) {
         crate::witness::transpose64(words);
     }
 
+    #[inline(always)]
     pub fn xor8(a: [u64; 8], b: [u64; 8]) -> [u64; 8] {
         crate::witness::xor(a, b)
     }

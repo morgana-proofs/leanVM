@@ -98,6 +98,7 @@ pub(crate) fn state_words(witness: &Witness, round: usize, g: usize, j: usize) -
 /// [`BitFold`] row per position and instance, and only a run's sum is multiplied. Every bit of
 /// the padding block is that of its first word, so the blocks it stands for weigh it together.
 fn fold_packs(witness: &Witness, point: &[F128]) -> Vec<F128> {
+    let _span = tracing::info_span!("Opening fold").entered();
     let shape = witness.shape;
     let written = witness.written();
     let padding = eq_table(&point[5..])[written..].iter().sum();
@@ -298,6 +299,7 @@ pub fn open_inputs(ps: &mut ProverState, witness: &Witness, committed: &[F64], c
     let shape = witness.shape;
     let pack = &claim.point[..shape.pack_vars()];
     let folded = fold_packs(witness, pack);
+    let _span = tracing::info_span!("Opening SC").entered();
     let weights = slot_weights(shape, claim, 0, shape.segments());
     // Per instance of a pack, the weighted sum over slots and positions.
     let per_instance: Vec<F128> = (0..16)

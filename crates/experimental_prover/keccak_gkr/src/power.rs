@@ -199,6 +199,120 @@ impl PowerField {
         sums
     }
 
+    /// Fused quad sums for affine operand views, `F = sum (w*A+c)*B + sum linear[j]*pool[j]`.
+    /// Pool entry zero is the active mask. A run reads consecutive positions of each source,
+    /// and optionally adds that mask. The gate and pool domains are independent.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn __quad_sums_views(
+        &self,
+        a: &[u64],
+        c: &[u64],
+        t: [&[u64]; 4],
+        pool: usize,
+        width: usize,
+        runs: &[(usize, [usize; 2], [bool; 2])],
+        linear: &[(usize, Element)],
+    ) -> [[u64; 4]; 8] {
+        assert!(a.len() / 4 >= width && c.len() / 2 >= width);
+        assert!(t.iter().all(|row| row.len() / 2 >= pool));
+        assert_eq!(runs.iter().try_fold(0usize, |n, r| n.checked_add(r.0)), Some(width));
+        assert!(runs.iter().all(|&(len, sources, _)| {
+            len > 0
+                && sources
+                    .iter()
+                    .all(|&s| s.checked_add(len).is_some_and(|end| end <= pool))
+        }));
+        // These kernels handle partial runs explicitly. A short final wire prefix need
+        // not pad its quadratic gate domain to a vector or a whole Boolean word.
+        let mut sums = cfg_select! {
+            all(target_arch = "x86_64", target_feature = "avx2", target_feature = "pclmulqdq") => {
+                if runs.iter().any(|r| r.0 >= x86::STEP) {
+                    // SAFETY: all rows and sources are bounded above, and each run handles its scalar tail.
+                    unsafe { x86::quad_sums_views(self, a, c, t, pool, width, runs) }
+                } else { self.quad_sums_views_portable(a, c, t, pool, width, runs) }
+            }
+            all(target_arch = "aarch64", target_feature = "aes") => {
+                if runs.iter().any(|r| r.0 >= 2) {
+                    // SAFETY: all rows and sources are bounded above, and each run handles its scalar tail.
+                    unsafe { neon::quad_sums_views(self, a, c, t, pool, width, runs) }
+                } else { self.quad_sums_views_portable(a, c, t, pool, width, runs) }
+            }
+            _ => self.quad_sums_views_portable(a, c, t, pool, width, runs),
+        };
+        assert!(linear.iter().all(|&(j, _)| j < pool));
+        for &(j, coefficient) in linear {
+            for (sum, row) in [(0, 0), (2, 2), (4, 1)] {
+                add_mul(&mut sums[sum], &coefficient, &get(t[row], pool, j));
+            }
+        }
+        sums
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn quad_sums_views_portable(
+        &self,
+        a: &[u64],
+        c: &[u64],
+        t: [&[u64]; 4],
+        pool: usize,
+        width: usize,
+        runs: &[(usize, [usize; 2], [bool; 2])],
+    ) -> [[u64; 4]; 8] {
+        let mut sums = [[0u64; 4]; 8];
+        let mut r = 0;
+        for &(len, sources, constants) in runs {
+            for o in 0..len {
+                self.add_views(
+                    &mut sums,
+                    a,
+                    c,
+                    t,
+                    pool,
+                    width,
+                    r + o,
+                    sources.map(|s| s + o),
+                    constants,
+                );
+            }
+            r += len;
+        }
+        sums
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn add_views(
+        &self,
+        sums: &mut [[u64; 4]; 8],
+        a: &[u64],
+        c: &[u64],
+        t: [&[u64]; 4],
+        pool: usize,
+        width: usize,
+        j: usize,
+        sources: [usize; 2],
+        constants: [bool; 2],
+    ) {
+        let operand = |row: &[u64], side: usize| {
+            let x = get(row, pool, sources[side]);
+            if constants[side] {
+                add(&x, &get(row, pool, 0))
+            } else {
+                x
+            }
+        };
+        let w = [0, 1].map(|k| get(&a[2 * k * width..], width, j));
+        let b = t.map(|t| self.mul_split(&operand(t, 0), &w));
+        let y = t.map(|t| operand(t, 1));
+        for (sum, (b, y)) in sums
+            .iter_mut()
+            .zip(quad_terms(b, y, get(c, width, j), |a, b| add(&a, &b)))
+        {
+            add_mul(sum, &b, &y);
+        }
+    }
+
     /// `dst[j] = lo[j] + sum over others of weight * (lo[j] + row[j])`: the rows' sum at weights that sum to one,
     /// `lo` at the weight left out. The products are summed before they are reduced, once.
     pub fn fold_row<const N: usize>(&self, dst: &mut [u64], lo: &[u64], others: [(&[u64], &Element); N], width: usize) {
@@ -415,6 +529,66 @@ mod x86 {
         acc.map(finish)
     }
 
+    pub unsafe fn quad_sums_views(
+        field: &PowerField,
+        a: &[u64],
+        c: &[u64],
+        t: [&[u64]; 4],
+        pool: usize,
+        width: usize,
+        runs: &[(usize, [usize; 2], [bool; 2])],
+    ) -> [[u64; 4]; 8] {
+        let mut acc = [[V::zero(); 3]; 8];
+        let mut scalar = [[0u64; 4]; 8];
+        let mut r = 0;
+        for &(len, sources, constants) in runs {
+            let end = len - len % STEP;
+            for o in (0..end).step_by(STEP) {
+                let j = r + o;
+                // SAFETY: the caller bounds the pool sources and weight rows. A run is consecutive.
+                let operand = |row: &[u64], side: usize| unsafe {
+                    let x = load2(row, pool, sources[side] + o);
+                    if constants[side] {
+                        xor2(&x, &get(row, pool, 0).map(V::splat))
+                    } else {
+                        x
+                    }
+                };
+                let (w, c) = unsafe { ([0, 1].map(|k| load2(&a[2 * k * width..], width, j)), load2(c, width, j)) };
+                let b = t.map(|t| mul_split(field, &operand(t, 0), &w));
+                let y = t.map(|t| operand(t, 1));
+                for (acc, (b, y)) in acc.iter_mut().zip(quad_terms(b, y, c, |a, b| xor2(&a, &b))) {
+                    let p = partial(&b, &y);
+                    for s in 0..3 {
+                        acc[s] = acc[s].xor(p[0][s].xor(p[1][s]));
+                    }
+                }
+            }
+            for o in end..len {
+                field.add_views(
+                    &mut scalar,
+                    a,
+                    c,
+                    t,
+                    pool,
+                    width,
+                    r + o,
+                    sources.map(|s| s + o),
+                    constants,
+                );
+            }
+            r += len;
+        }
+        for (out, acc) in scalar.iter_mut().zip(acc) {
+            for (s, sum) in acc.iter().enumerate() {
+                let sum = sum.sum();
+                out[s] ^= sum as u64;
+                out[s + 1] ^= (sum >> 64) as u64;
+            }
+        }
+        scalar
+    }
+
     pub unsafe fn reduce_row(field: &PowerField, dst: &mut [u64], wide: &[u64], width: usize) {
         for j in (0..width).step_by(STEP) {
             let w: [V; 3] = std::array::from_fn(|k| unsafe { V::load(wide.as_ptr().add(k * width + j)) });
@@ -582,6 +756,67 @@ mod neon {
                 out
             };
             acc.map(finish)
+        }
+    }
+
+    pub unsafe fn quad_sums_views(
+        field: &PowerField,
+        a: &[u64],
+        c: &[u64],
+        t: [&[u64]; 4],
+        pool: usize,
+        width: usize,
+        runs: &[(usize, [usize; 2], [bool; 2])],
+    ) -> [[u64; 4]; 8] {
+        unsafe {
+            let mut acc = [[vdupq_n_u64(0); 3]; 8];
+            let mut scalar = [[0u64; 4]; 8];
+            let mut r = 0;
+            for &(len, sources, constants) in runs {
+                let end = len - len % 2;
+                for o in (0..end).step_by(2) {
+                    let j = r + o;
+                    let operand = |row: &[u64], side: usize| {
+                        let x = load2(row, pool, sources[side] + o);
+                        if constants[side] {
+                            xor2(&x, &get(row, pool, 0).map(|x| vdupq_n_u64(x)))
+                        } else {
+                            x
+                        }
+                    };
+                    let w = [0, 1].map(|k| load2(&a[2 * k * width..], width, j));
+                    let c = load2(c, width, j);
+                    let b = t.map(|t| mul_split(field, &operand(t, 0), &w));
+                    let y = t.map(|t| operand(t, 1));
+                    for (acc, (b, y)) in acc.iter_mut().zip(quad_terms(b, y, c, |a, b| xor2(&a, &b))) {
+                        let p = partial(&b, &y, ALL);
+                        for s in 0..3 {
+                            acc[s] = veorq_u64(acc[s], veorq_u64(p[0][s], p[1][s]));
+                        }
+                    }
+                }
+                for o in end..len {
+                    field.add_views(
+                        &mut scalar,
+                        a,
+                        c,
+                        t,
+                        pool,
+                        width,
+                        r + o,
+                        sources.map(|s| s + o),
+                        constants,
+                    );
+                }
+                r += len;
+            }
+            for (out, acc) in scalar.iter_mut().zip(acc) {
+                for (s, &sum) in acc.iter().enumerate() {
+                    out[s] ^= vgetq_lane_u64(sum, 0);
+                    out[s + 1] ^= vgetq_lane_u64(sum, 1);
+                }
+            }
+            scalar
         }
     }
 

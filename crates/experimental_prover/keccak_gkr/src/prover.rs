@@ -764,7 +764,8 @@ pub fn prove_layer(
     let s = ps.grind_sample(bits, |s| s.to_limbs()[1] != 0);
     let kappa = mu_at(s).iter().sum();
     let mut value = poly_eval(&product, s);
-    let field = PowerField::new(s).expect("an `s` outside `K` has a power basis");
+    let field = tracing::info_span!("Power basis")
+        .in_scope(|| PowerField::new(s).expect("an `s` outside `K` has a power basis"));
 
     // The packs of a group, from sums of bit-level products. A pack's own sum is its product
     // polynomial at `s`, over both groups of the block.
@@ -830,6 +831,7 @@ pub fn prove_layer(
 
     // The bit positions, in the standard basis. The cube's entries past the positions are zero,
     // so the tables hold only the positions, and a zero where a round's last pair needs one.
+    let local_span = tracing::info_span!("Local").entered();
     let t0: Vec<F128> = (0..BITS).map(|j| field.to_field(&get(table, BITS, j))).collect();
     let mut tables: Vec<[F128; 4]> = (0..BITS)
         .map(|j| [claim.weights[j], t0[j], t0[along(j, 1)], t0[along(j, 2)]])
@@ -850,17 +852,21 @@ pub fn prove_layer(
             .map(|[lo, hi]| std::array::from_fn(|k| interp(lo[k], hi[k], challenge)))
             .collect();
     }
+    drop(local_span);
     let t = [1, 2, 3].map(|k| tables[0][k]);
     ps.add_scalars(&t);
     // `beta`: the next claim is quadratic in it.
     ps.grind(fiat_shamir::grinding_bits(2));
     let beta = ps.sample();
-    Claim {
+    let transpose_span = tracing::info_span!("Transpose").entered();
+    let output = Claim {
         value: t[0] + beta * (t[1] + beta * t[2]),
         mu: mu_at(s),
         point,
         weights: linear_transpose(&chi_weights(&eq_table(&local), beta)),
-    }
+    };
+    drop(transpose_span);
+    output
 }
 
 /// Send a normalized round of the sumcheck over the packs and segments and bind its variable.

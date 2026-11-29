@@ -340,6 +340,24 @@ pub(crate) fn adjacent_dots(f: &[F128], b: &[F128]) -> (Acc8, Acc8) {
     (u_0, u_2)
 }
 
+/// Existing adjacent-pair product kernel for external oracle reductions.
+#[doc(hidden)]
+#[inline]
+pub fn __adjacent_dots(f: &[F128], b: &[F128]) -> (F128, F128) {
+    assert_eq!(f.len(), b.len());
+    let (zero, infinity) = adjacent_dots(f, b);
+    (zero.reduce(), infinity.reduce())
+}
+
+/// Existing adjacent-pair fold into an initialized caller-owned buffer.
+#[doc(hidden)]
+#[inline]
+pub fn __fold_adjacent(out: &mut [F128], values: &[F128], r: F128) {
+    // SAFETY: fold_adjacent writes initialized F128 values only, preserving every
+    // initialized value in the destination even if its length assertion panics.
+    fold_adjacent(unsafe { primitives::as_uninit_mut(out) }, values, r);
+}
+
 /// The round message of `f` against `b`.
 fn round_msg_lsb(f: &[F128], b: &[F128]) -> SumcheckMessage {
     let n = f.len();
