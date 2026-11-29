@@ -97,6 +97,10 @@ pub use lanes::{
     digest_halves_from, first_nonce, hash_many, hash_many_from_state, hash_many_from_state_uninit, keccak_f_many, lanes,
 };
 
+/// Native round states for external layout experiments, before each chi.
+#[doc(hidden)]
+pub use lanes::__trace_native;
+
 #[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
 mod single_avx512;
 

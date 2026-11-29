@@ -399,6 +399,66 @@ fn keccak_f_many_with<S: Lane>(states: &mut [[u64; STATE_LANES]]) {
     groups.into_remainder().iter_mut().for_each(keccak_f);
 }
 
+/// Round-major native pre-chi states, using the existing lane backends.
+#[doc(hidden)]
+pub fn __trace_native(inputs: &[[u64; STATE_LANES]], cache: &mut [MaybeUninit<[u64; STATE_LANES]>]) {
+    assert_eq!(cache.len(), crate::ROUNDS * inputs.len());
+    dispatch!(trace_native_with(inputs: &[[u64; STATE_LANES]], cache: &mut [MaybeUninit<[u64; STATE_LANES]>]))
+}
+
+#[inline(always)]
+fn trace_native_with<S: Lane>(inputs: &[[u64; STATE_LANES]], cache: &mut [MaybeUninit<[u64; STATE_LANES]>]) {
+    let mut groups = inputs.chunks_exact(S::WIDTH);
+    let ptr = cache.as_mut_ptr().cast::<u64>();
+    let mut first = 0;
+    for group in &mut groups {
+        // SAFETY: each group writes all25 words of its24 states, at disjoint indices.
+        unsafe { trace_native_group::<S>(group, first, inputs.len(), ptr) };
+        first += S::WIDTH;
+    }
+    for input in groups.remainder() {
+        // SAFETY: the remainder writes the remaining instances, one at a time.
+        unsafe { trace_native_group::<u64>(core::slice::from_ref(input), first, inputs.len(), ptr) };
+        first += 1;
+    }
+}
+
+/// # Safety
+/// `cache` has24*n*25 writable words; this group owns its `S::WIDTH` instances.
+#[inline(always)]
+unsafe fn trace_native_group<S: Lane>(inputs: &[[u64; STATE_LANES]], first: usize, n: usize, cache: *mut u64) {
+    let mut st: [S; STATE_LANES] = core::array::from_fn(|j| gather(|i| inputs[i][j]));
+    let mut next = [S::splat(0); STATE_LANES];
+    let mut c = parities(&st);
+    for (r, &rc) in RC.iter().enumerate() {
+        let d = theta::<S>(&c);
+        c.fill(S::splat(0));
+        macro_rules! row {
+            ($y:literal) => {{
+                let row = pi_row::<S>(&st, &d, $y);
+                for (k, &lane) in row.iter().enumerate() {
+                    let words = scatter(lane);
+                    for (i, &word) in words[..S::WIDTH].iter().enumerate() {
+                        // SAFETY: this round/group/row owns exactly these words.
+                        unsafe {
+                            cache
+                                .add((r * n + first + i) * STATE_LANES + 5 * $y + k)
+                                .write(word)
+                        };
+                    }
+                }
+                chi_row::<S>(&mut next, &mut c, $y, row, rc);
+            }};
+        }
+        row!(0);
+        row!(1);
+        row!(2);
+        row!(3);
+        row!(4);
+        core::mem::swap(&mut st, &mut next);
+    }
+}
+
 /// The first of `nonces` that, written into lane `at` of `template`, leaves lane `out` of the permuted state zero under
 /// `mask`.
 pub fn first_nonce(template: &[u64; STATE_LANES], at: usize, nonces: Range<u64>, out: usize, mask: u64) -> Option<u64> {
