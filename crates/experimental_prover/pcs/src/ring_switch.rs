@@ -384,21 +384,30 @@ pub struct RingSwitchProveState {
 /// The slices are NOT sent here: the caller has already bound them (the Keccak
 /// reduction sends them itself), which is what lets this
 /// phase touch no transcript at all. `precomputed_s_hat_v` is `None` only for a
-/// caller that wants them folded out of the witness instead.
+/// caller that wants them folded out of the witness instead. The witness can be
+/// the written prefix of the sub-block, with zeros through the rest of the point's domain.
 pub fn prove_prepare(
     packed_witness: &[F64],
     suffix_point: &[F128],
     precomputed_s_hat_v: Option<&[F128]>,
 ) -> RingSwitchProveState {
-    assert_eq!(
-        packed_witness.len(),
-        1usize << suffix_point.len(),
-        "packed witness must have 2^|suffix_point| words"
+    assert!(
+        packed_witness.len() <= 1usize << suffix_point.len(),
+        "packed witness exceeds suffix-point domain"
     );
     let s_hat_v = match precomputed_s_hat_v {
         Some(v) => v.try_into().expect("one slice per packing bit"),
+        None if packed_witness.is_empty() => [F128::ZERO; PACKING_WIDTH],
         None => {
-            let (eq_lo, eq_hi) = build_eq_split_ext(suffix_point);
+            let live_bits = packed_witness.len().next_power_of_two().ilog2() as usize;
+            let (live, fixed_zero) = suffix_point.split_at(live_bits);
+            let (eq_lo, mut eq_hi) = build_eq_split_ext(live);
+            if !fixed_zero.is_empty() {
+                let scale: F128 = fixed_zero.iter().map(|&r| F128::ONE + r).product();
+                for weight in &mut eq_hi {
+                    *weight *= scale;
+                }
+            }
             let mask = eq_lo.len() - 1;
             let shift = eq_lo.len().trailing_zeros();
             let full: Vec<F128> = parallel::map_collect(packed_witness.len(), |y| eq_lo[y & mask] * eq_hi[y >> shift]);

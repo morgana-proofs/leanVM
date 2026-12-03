@@ -10,7 +10,7 @@
 //!   supported on `[offset, offset + 2^|low_point|)`, which may reach past the
 //!   committed lanes, as the OOD sample's does),
 //! - **ring-switched claims** ([`RingSwitchOpen`]): bit-MLE evaluation claims
-//!   on the packed sub-block `q_keccak = stack[offset .. offset + 2^qkeccak_vars]`,
+//!   on an aligned `2^qkeccak_vars`-word sub-block, zero past the committed lanes,
 //!   reduced per claim by [`super::ring_switch::prove_prepare`] and the
 //!   deferred finish path to an inner-product
 //!   claim `<q_keccak, rs_eq_ind> = sumcheck_claim` against the transparent
@@ -116,9 +116,7 @@ pub struct RingSwitchOpen {
 }
 
 impl RingSwitchOpen {
-    /// log2 of q_keccak's length in F64 words, its claims' point length; the
-    /// opener slices `q_keccak = stack[offset .. offset + 2^qkeccak_vars]` (no
-    /// separate copy).
+    /// The logical width of the ring sub-block in word coordinates.
     pub(crate) fn qkeccak_vars(&self) -> usize {
         self.claims.first().map_or(0, |claim| claim.suffix_point.len())
     }
@@ -146,14 +144,16 @@ pub fn open_batch_mixed_whir_stacked(
     point_claims: &[StackClaim],
     ring: &RingSwitchOpen,
 ) {
-    let qkeccak_len = 1usize << ring.qkeccak_vars();
+    let ring_vars = ring.qkeccak_vars();
+    assert!(ring_vars <= log_n, "q_keccak must fit inside the logical stack");
+    let qkeccak_len = 1usize << ring_vars;
     assert!(
         ring.offset.is_multiple_of(qkeccak_len),
         "q_keccak offset must be 2^qkeccak_vars-aligned"
     );
     assert!(
-        ring.offset + qkeccak_len <= stack.len(),
-        "q_keccak slice must fit inside the stack"
+        ring.offset <= (1usize << log_n) - qkeccak_len,
+        "q_keccak slice must fit inside the logical stack"
     );
     assert!(
         point_claims.iter().all(|c| c.range().1 <= 1 << log_n),
@@ -167,12 +167,12 @@ pub fn open_batch_mixed_whir_stacked(
 
     // 1. Ring-switch reduction: prepare every claim's s_hat_v (the caller bound
     //    them upstream), then sample one shared linear map.
-    let qkeccak = &stack[ring.offset..ring.offset + qkeccak_len];
+    let qkeccak = &stack[ring.offset.min(stack.len())..(ring.offset + qkeccak_len).min(stack.len())];
     let mut rs_states = Vec::with_capacity(ring.claims.len());
     for claim in &ring.claims {
         assert_eq!(
             claim.suffix_point.len(),
-            ring.qkeccak_vars(),
+            ring_vars,
             "every ring-switch suffix point must have qkeccak_vars coords"
         );
         rs_states.push(ring_switch::prove_prepare(
@@ -232,6 +232,55 @@ mod tests {
 
     use crate::whir::{Dense, FoldChallenges};
     use crate::whir_lanes::LaneRounds;
+
+    #[test]
+    fn ring_openings_match_an_explicit_zero_tail() {
+        let log_n = 13;
+        let config = crate::whir_config::test_config_for(log_n);
+        let lane_vars = log_n - config.initial_k;
+        let lane = 1 << lane_vars;
+        let used = 3 * lane;
+        let mut rng = Rng::new(0x5afe);
+        let mut full: Vec<_> = (0..used).map(|_| F64(rng.next_u64())).collect();
+        full.resize(1 << log_n, F64::ZERO);
+        let word = StackClaim::Point {
+            offset: 0,
+            low_point: vec![],
+            value: F128::from(full[0]),
+        };
+
+        // Whole stack, a partly written sub-block at a nonzero offset, and an entirely absent sub-block.
+        for (offset, vars) in [(0, log_n), (2 * lane, lane_vars + 1), (4 * lane, lane_vars)] {
+            let point = rng.ext_vec(vars);
+            let eq = primitives::multilinear::eq_table_serial(&point);
+            let slices = ring_switch::fold_1b_rows(&full[offset..offset + eq.len()], &eq);
+            let open = |stack: &[F64], s_hat_v: Option<Vec<F128>>| {
+                let (cm, data) = crate::whir::commit(stack, log_n, config.initial_k, config.log_inv_rates[0]);
+                let mut ps = ProverState::from_label(b"zero-tail-ring");
+                ps.add_root(&cm.root);
+                let ring = RingSwitchOpen {
+                    offset,
+                    claims: vec![RingSwitchClaim {
+                        suffix_point: point.clone(),
+                        s_hat_v,
+                    }],
+                };
+                open_batch_mixed_whir_stacked(
+                    &mut ps,
+                    log_n,
+                    stack.to_vec(),
+                    data,
+                    &config,
+                    std::slice::from_ref(&word),
+                    &ring,
+                );
+                ps.into_proof()
+            };
+            let expected = open(&full, Some(slices.to_vec()));
+            assert_eq!(open(&full[..used], Some(slices.to_vec())), expected);
+            assert_eq!(open(&full[..used], None), expected);
+        }
+    }
 
     /// The level-0 rounds on a projected basis must send the tables of the dense rounds on the transposed stack and
     /// dense weight, and leave the same lane and weight, across claims inside
