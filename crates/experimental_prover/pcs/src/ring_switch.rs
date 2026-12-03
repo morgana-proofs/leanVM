@@ -394,8 +394,17 @@ pub fn prove_prepare(
     );
     let s_hat_v = match precomputed_s_hat_v {
         Some(v) => v.try_into().expect("one slice per packing bit"),
+        None if packed_witness.is_empty() => [F128::ZERO; PACKING_WIDTH],
         None => {
-            let (eq_lo, eq_hi) = build_eq_split_ext(suffix_point);
+            let live_bits = packed_witness.len().next_power_of_two().ilog2() as usize;
+            let (live, fixed_zero) = suffix_point.split_at(live_bits);
+            let (eq_lo, mut eq_hi) = build_eq_split_ext(live);
+            if !fixed_zero.is_empty() {
+                let scale: F128 = fixed_zero.iter().map(|&r| F128::ONE + r).product();
+                for weight in &mut eq_hi {
+                    *weight *= scale;
+                }
+            }
             let mask = eq_lo.len() - 1;
             let shift = eq_lo.len().trailing_zeros();
             let full: Vec<F128> = parallel::map_collect(packed_witness.len(), |y| eq_lo[y & mask] * eq_hi[y >> shift]);
