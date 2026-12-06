@@ -235,9 +235,9 @@ mod tests {
 
     #[test]
     fn ring_openings_match_an_explicit_zero_tail() {
-        let log_n = 13;
-        let config = crate::whir_config::test_config_for(log_n);
-        let lane_vars = log_n - config.initial_k;
+        let log_n = verifier::MIN_STACKED_LOG;
+        let config = verifier::derive_config(log_n, verifier::MIN_LOG_INV_RATE).unwrap();
+        let lane_vars = log_n - config.folds[0];
         let lane = 1 << lane_vars;
         let used = 3 * lane;
         let mut rng = StdRng::seed_from_u64(0x5afe);
